@@ -14,6 +14,8 @@ export function reviewJson(r: Row, uid: number | null = null) {
     workload: r.workload, grading: r.grading, clarity: r.clarity, lab_support: r.lab_support,
     comment: r.comment, sample: r.is_sample, mine: uid !== null && r.user_id === uid,
     status: r.status, date: fmtDate(r.created_at),
+    // The moderator's reason for rejecting is shown to the review's author only.
+    note: uid !== null && r.user_id === uid ? (r.moderator_note ?? null) : null,
   };
 }
 

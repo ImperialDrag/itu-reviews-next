@@ -12,6 +12,8 @@ const CRIT = {
   lab_support: { label: "Lab support",      hint: "1 weak, 5 strong" },
 };
 
+const STATUS_LABEL = { pending: "awaiting approval", rejected: "not approved", hidden: "hidden", removed: "removed" };
+
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
@@ -75,12 +77,13 @@ function reviewCard(r, opts = {}) {
   const reasons = Object.entries(state.cfg.reasons).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("");
   return `<article class="review" data-id="${r.id}">
     <div class="meta"><strong>${esc(r.professor)}</strong><span>${esc(r.semester)}</span><span>${esc(r.date)}</span>
-      ${r.sample ? `<span class="badge">sample</span>` : ""}${r.status !== "visible" ? `<span class="badge bad">${esc(r.status)}</span>` : ""}</div>
+      ${r.sample ? `<span class="badge">sample</span>` : ""}${r.status !== "visible" ? `<span class="badge ${r.status === "pending" ? "" : "bad"}">${esc(STATUS_LABEL[r.status] || r.status)}</span>` : ""}</div>
     <div class="chips">${chips}</div>
     <p>${esc(r.comment)}</p>
+    ${r.note ? `<p class="noteline">Moderator note: ${esc(r.note)}</p>` : ""}
     <div class="actions">
       ${canReport ? `<button class="btn ghost sm" data-act="toggle-report">Report</button>` : ""}
-      ${opts.mine ? `<a class="btn ghost sm" href="#/edit/${r.id}">Edit</a><button class="btn danger sm" data-act="delete" data-id="${r.id}">Delete</button>` : ""}
+      ${opts.mine ? `<a class="btn ghost sm" href="#/edit/${r.id}">${r.status === "rejected" ? "Edit and resubmit" : "Edit"}</a><button class="btn danger sm" data-act="delete" data-id="${r.id}">Delete</button>` : ""}
     </div>
     ${canReport ? `<div class="reportbox"><label>Reason<select class="r-reason">${reasons}</select></label>
       <label>Details (optional)<textarea class="r-details" rows="2" maxlength="500"></textarea></label>
@@ -174,7 +177,7 @@ async function menuView() {
     <h2>How it works</h2>
     <ol class="steps"><li><strong>Find</strong> a course or professor and read the ratings.</li>
       <li><strong>Review</strong> it with four ratings and a short comment, once you have verified your ITU email.</li>
-      <li><strong>Stay anonymous.</strong> Other students never see who wrote a review. Moderators can remove abusive ones.</li></ol>`;
+      <li><strong>Get approved.</strong> A moderator checks every review before it appears. Other students never see who wrote it.</li></ol>`;
   document.getElementById("hs").onsubmit = (e) => {
     e.preventDefault();
     const q = document.getElementById("q").value.trim();
@@ -349,7 +352,7 @@ async function reviewFormView({ courseId, reviewId }) {
       <label>Professor<select name="professor_id" required>${profs.map((p) => `<option value="${p.id}" ${String(val("professor_id")) === String(p.id) ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>`}
       ${scales}
       <label>Your review<textarea name="comment" rows="6" minlength="10" maxlength="1500" required>${esc(val("comment") || "")}</textarea></label>
-      <p class="small muted">Keep it about teaching, course content and assessment. No personal attacks or personal details. Your draft is saved on this device as you type.</p>
+      <p class="small muted">Keep it about teaching, course content and assessment. No personal attacks or personal details. A moderator checks every review before it appears. Your draft is saved on this device as you type.</p>
       <button class="btn" type="submit">${review ? "Save changes" : "Post review"}</button></form>`;
   const form = document.getElementById("rf");
   if (!review) form.addEventListener("input", () => { try { localStorage.setItem(draftKey, JSON.stringify(Object.fromEntries(new FormData(form)))); } catch (_) { /* storage unavailable */ } });
@@ -361,8 +364,8 @@ async function reviewFormView({ courseId, reviewId }) {
       if (review) await api(`/reviews/${review.id}`, "PUT", body);
       else await api("/reviews", "POST", { ...body, course_id: courseId });
       try { localStorage.removeItem(draftKey); } catch (_) { /* ignore */ }
-      flash(review ? "Changes saved." : "Review posted.");
-      location.hash = `#/course/${courseId}`;
+      flash(review ? "Changes saved. A moderator will check the review again before it is shown." : "Thanks! Your review was sent to a moderator and will appear once approved.");
+      location.hash = "#/mine";
     } catch (x) { flash(x.message, true); btn.disabled = false; }
   };
 }
@@ -370,7 +373,7 @@ async function reviewFormView({ courseId, reviewId }) {
 async function myReviewsView() {
   if (!state.me) return needLogin();
   const rs = await api("/my-reviews");
-  main.innerHTML = `<h1>My reviews</h1>${rs.length ? rs.map((r) => `<p class="small" style="margin:1.2rem 0 0"><a href="#/course/${r.course_id}"><strong>${esc(r.course_code)}</strong> ${esc(r.course_title)}</a></p>${reviewCard(r, { mine: true, noReport: true })}`).join("")
+  main.innerHTML = `<h1>My reviews</h1><p class="muted">Other students see a review only after a moderator approves it.</p>${rs.length ? rs.map((r) => `<p class="small" style="margin:1.2rem 0 0"><a href="#/course/${r.course_id}"><strong>${esc(r.course_code)}</strong> ${esc(r.course_title)}</a></p>${reviewCard(r, { mine: true, noReport: true })}`).join("")
     : `<p class="muted">You have not written any reviews yet. <a href="#/">Find a course to review.</a></p>`}`;
 }
 
@@ -390,21 +393,36 @@ async function adminLoginView() {
   };
 }
 
-const ADMIN_TABS = [["reports", "Reports"], ["courses", "Courses"], ["professors", "Professors"], ["students", "Students"], ["settings", "Settings"]];
+const ADMIN_TABS = [["approvals", "Approvals"], ["reports", "Reports"], ["courses", "Courses"], ["professors", "Professors"], ["students", "Students"], ["settings", "Settings"]];
 
 async function adminView() {
   if (!state.admin) { location.hash = "#/admin-login"; return; }
   const p = hashParams();
-  const tab = ADMIN_TABS.some(([k]) => k === p.get("tab")) ? p.get("tab") : "reports";
+  const tab = ADMIN_TABS.some(([k]) => k === p.get("tab")) ? p.get("tab") : "approvals";
+  let pending = [];
+  try { pending = await api("/admin/pending"); } catch (x) {
+    if (x.status === 401) { state.admin = null; renderNav(); location.hash = "#/admin-login"; return; }
+    throw x;
+  }
   main.innerHTML = `<h1>Admin console</h1>
-    <div class="tabs">${ADMIN_TABS.map(([k, t]) => `<a href="#/admin?tab=${k}" ${tab === k ? 'aria-current="true"' : ""}>${t}</a>`).join("")}</div><div id="tabbody"></div>`;
+    <div class="tabs">${ADMIN_TABS.map(([k, t]) => `<a href="#/admin?tab=${k}" ${tab === k ? 'aria-current="true"' : ""}>${t}${k === "approvals" && pending.length ? ` <span class="count-pill">${pending.length}</span>` : ""}</a>`).join("")}</div><div id="tabbody"></div>`;
   const body = document.getElementById("tabbody");
   try {
-    await { reports: adminReports, courses: adminCourses, professors: adminProfessors, students: adminStudents, settings: adminSettings }[tab](body, p);
+    await { approvals: (b) => adminApprovals(b, pending), reports: adminReports, courses: adminCourses, professors: adminProfessors, students: adminStudents, settings: adminSettings }[tab](body, p);
   } catch (x) {
     if (x.status === 401) { state.admin = null; renderNav(); location.hash = "#/admin-login"; return; }
     throw x;
   }
+}
+
+async function adminApprovals(body, pending) {
+  body.innerHTML = pending.length ? `<p class="muted">New and edited reviews wait here. Nothing is shown to other students until you approve it.</p>
+    ${pending.map((it) => `<div class="panel">
+      <p class="small muted">${esc(it.review.course_code)} ${esc(it.review.course_title)} | submitted ${esc(it.submitted)} | author: ${esc(it.author.email)}${it.author.suspended ? " (suspended)" : ""}</p>
+      ${reviewCard(it.review, { noReport: true })}
+      <div class="actions"><button class="btn sm" data-act="approve" data-id="${it.review.id}">Approve</button>
+        <button class="btn danger sm" data-act="reject" data-id="${it.review.id}">Reject</button></div></div>`).join("")}`
+    : `<p class="muted">Nothing is waiting for approval.</p>`;
 }
 
 async function adminReports(body, p) {
@@ -516,6 +534,12 @@ main.addEventListener("click", async (e) => {
       const n = Number(btn.dataset.reviews);
       if (!confirm(`Delete ${btn.dataset.label}?${n ? ` This also deletes its ${plural(n, "review")}.` : ""} This cannot be undone.`)) return;
       await api(`/admin/${btn.dataset.kind}/${btn.dataset.id}`, "DELETE"); flash("Deleted."); render();
+    } else if (act === "approve") {
+      await api(`/admin/reviews/${btn.dataset.id}/status`, "POST", { status: "visible" }); flash("Approved. The review is now public."); render();
+    } else if (act === "reject") {
+      const note = prompt("Reason for rejecting (the student will see this). You can leave it blank.");
+      if (note === null) return;
+      await api(`/admin/reviews/${btn.dataset.id}/status`, "POST", { status: "rejected", note }); flash("Rejected. The student can edit and resubmit."); render();
     } else if (act === "restore") {
       await api(`/admin/reviews/${btn.dataset.id}/status`, "POST", { status: "visible" }); flash("Review restored."); render();
     } else if (act === "clear-sample") {

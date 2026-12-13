@@ -48,9 +48,17 @@ async function signup(c: Client, email = "student@itu.edu.pk", verify = true) {
 const login = (c: Client, email = "student@itu.edu.pk", password = "password123") => c.post("login", "/api/login", { email, password });
 const adminLogin = (c: Client) => c.post("admin/login", "/api/admin/login", { email: "admin@itu.edu.pk", password: "adminpass1" });
 
+/** Admin approves a pending review. */
+async function approve(reviewId: number) {
+  const a = new Client();
+  await adminLogin(a);
+  return a.post("admin/reviews/[id]/status", `/api/admin/reviews/${reviewId}/status`, { status: "visible" }, { id: String(reviewId) });
+}
+
 before(async () => {
   routes = {};
-  for (const name of ["register", "verify", "login", "logout", "courses", "courses/[id]", "reviews", "reviews/[id]", "reviews/[id]/report", "summary",
+  for (const name of ["register", "verify", "login", "logout", "courses", "courses/[id]", "reviews", "reviews/[id]", "reviews/[id]/report", "summary", "my-reviews",
+    "admin/pending", "admin/reviews/[id]/status",
     "admin/login", "admin/logout", "admin/me", "admin/catalog", "admin/reports", "admin/reports/[id]/resolve", "admin/users", "admin/users/[id]/suspend",
     "admin/courses", "admin/courses/[id]", "admin/courses/bulk", "admin/professors", "admin/professors/bulk", "admin/clear-sample"]) {
     routes[name] = await load(name);
@@ -88,8 +96,11 @@ describe("students", () => {
   test("review flow and anonymity", async () => {
     const c = new Client();
     await signup(c); await login(c);
-    assert.equal((await c.post("reviews", "/api/reviews", REVIEW)).status, 201);
+    const posted = await c.post("reviews", "/api/reviews", REVIEW);
+    assert.equal(posted.status, 201);
+    assert.equal(posted.json.status, "pending");
     assert.equal((await c.post("reviews", "/api/reviews", REVIEW)).status, 409); // duplicate
+    await approve(posted.json.id);
     await c.post("logout", "/api/logout");
     const detail = (await c.get("courses/[id]", "/api/courses/1", { id: "1" })).json;
     assert.equal(detail.stats.count, 1);
@@ -108,7 +119,12 @@ describe("students", () => {
     const c = new Client();
     await signup(c); await login(c);
     const { id } = (await c.post("reviews", "/api/reviews", REVIEW)).json;
-    assert.equal((await c.call("reviews/[id]", "PUT", `/api/reviews/${id}`, { ...REVIEW, clarity: 1 }, { id: String(id) })).json.clarity, 1);
+    await approve(id);
+    assert.equal((await c.get("courses/[id]", "/api/courses/1", { id: "1" })).json.stats.count, 1);
+    const edited = (await c.call("reviews/[id]", "PUT", `/api/reviews/${id}`, { ...REVIEW, clarity: 1 }, { id: String(id) })).json;
+    assert.equal(edited.clarity, 1);
+    assert.equal(edited.status, "pending"); // an edit needs approval again
+    assert.equal((await c.get("courses/[id]", "/api/courses/1", { id: "1" })).json.stats.count, 0);
     assert.equal((await c.call("reviews/[id]", "DELETE", `/api/reviews/${id}`, undefined, { id: String(id) })).status, 200);
     assert.equal((await c.get("courses/[id]", "/api/courses/1", { id: "1" })).json.stats.count, 0);
   });
@@ -119,6 +135,45 @@ describe("students", () => {
     assert.equal(course.level, 1);
     assert.equal(course.kind, "Theory");
     assert.deepEqual((await c.get("summary", "/api/summary")).json, { courses: 1, professors: 1, reviews: 0 });
+  });
+});
+
+describe("approval", () => {
+  test("a new review is private until an admin approves it", async () => {
+    const s = new Client();
+    await signup(s); await login(s);
+    const { id } = (await s.post("reviews", "/api/reviews", REVIEW)).json;
+    const publicCourse = () => new Client().get("courses/[id]", "/api/courses/1", { id: "1" });
+    assert.equal((await publicCourse()).json.reviews.length, 0);               // not public yet
+    assert.equal((await s.get("my-reviews", "/api/my-reviews")).json[0].status, "pending"); // author sees it
+    assert.equal((await new Client().get("summary", "/api/summary")).json.reviews, 0);
+    const a = new Client();
+    assert.equal((await a.get("admin/pending", "/api/admin/pending")).status, 401);          // students and visitors cannot see the queue
+    await adminLogin(a);
+    const queue = (await a.get("admin/pending", "/api/admin/pending")).json;
+    assert.equal(queue.length, 1);
+    assert.equal(queue[0].author.email, "student@itu.edu.pk");
+    assert.equal((await a.post("admin/reviews/[id]/status", `/api/admin/reviews/${id}/status`, { status: "visible" }, { id: String(id) })).status, 200);
+    assert.equal((await publicCourse()).json.reviews.length, 1);
+    assert.equal((await a.get("admin/pending", "/api/admin/pending")).json.length, 0);
+  });
+
+  test("a rejected review shows the note to its author and can be resubmitted", async () => {
+    const s = new Client();
+    await signup(s); await login(s);
+    const { id } = (await s.post("reviews", "/api/reviews", REVIEW)).json;
+    const a = new Client();
+    await adminLogin(a);
+    await a.post("admin/reviews/[id]/status", `/api/admin/reviews/${id}/status`, { status: "rejected", note: "Please keep it about teaching." }, { id: String(id) });
+    const mine = (await s.get("my-reviews", "/api/my-reviews")).json[0];
+    assert.equal(mine.status, "rejected");
+    assert.equal(mine.note, "Please keep it about teaching.");
+    const publicText = JSON.stringify((await new Client().get("courses/[id]", "/api/courses/1", { id: "1" })).json);
+    assert.ok(!publicText.includes("Please keep it about teaching"));          // note is private to the author
+    const resubmitted = (await s.call("reviews/[id]", "PUT", `/api/reviews/${id}`, { ...REVIEW, comment: "Rewritten to focus on the course content." }, { id: String(id) })).json;
+    assert.equal(resubmitted.status, "pending");
+    assert.equal(resubmitted.note, null);
+    assert.equal((await a.get("admin/pending", "/api/admin/pending")).json.length, 1);
   });
 });
 
@@ -146,6 +201,7 @@ describe("admin", () => {
     const author = new Client();
     await signup(author, "author@itu.edu.pk"); await login(author, "author@itu.edu.pk");
     const { id } = (await author.post("reviews", "/api/reviews", REVIEW)).json;
+    await approve(id);
     const reporter = new Client();
     await signup(reporter, "reporter@itu.edu.pk"); await login(reporter, "reporter@itu.edu.pk");
     assert.equal((await reporter.post("reviews/[id]/report", `/api/reviews/${id}/report`, { reason: "harassment" }, { id: String(id) })).status, 201);

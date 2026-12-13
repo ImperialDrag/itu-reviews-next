@@ -12,7 +12,8 @@ export const PUT = api(async (req, ctx) => {
   const [review] = await d.query("select * from reviews where id = $1", [id]);
   if (!review || review.user_id !== user.id || review.status === "removed") fail(404, "Review not found.");
   const v = await cleanReview(d, await body(req), true);
-  await d.query("update reviews set workload = $1, grading = $2, clarity = $3, lab_support = $4, comment = $5, updated_at = now() where id = $6",
+  // Any edit goes back to the moderator, so approved text cannot be swapped afterwards.
+  await d.query("update reviews set workload = $1, grading = $2, clarity = $3, lab_support = $4, comment = $5, status = 'pending', moderator_note = null, updated_at = now() where id = $6",
     [v.workload, v.grading, v.clarity, v.lab_support, v.comment, id]);
   const [full] = await d.query(`${REVIEW_SELECT} where r.id = $1`, [id]);
   return json(reviewJson(full, user.id));

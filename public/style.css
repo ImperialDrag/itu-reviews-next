@@ -176,3 +176,7 @@ body.admin .brand::after { content: " Admin"; font-weight: 500; opacity: .8; }
 .check { font-weight: 400; display: flex; gap: .45rem; align-items: center; }
 code { background: var(--bg); padding: .05rem .35rem; border-radius: 4px; font-size: .88em; }
 .foot a { color: var(--muted); }
+
+/* Review approval */
+.count-pill { display: inline-block; min-width: 1.4rem; padding: 0 .4rem; border-radius: 99px; background: var(--warn); color: #fff; font-size: .78rem; text-align: center; margin-left: .25rem; }
+.noteline { font-size: .9rem; color: var(--warn); border-left: 3px solid var(--warn); padding-left: .6rem; }

@@ -20,8 +20,9 @@ The browser never touches the database. It sends a request to the API, the backe
 - Register with an ITU email, verify through a link, log in (passwords stored hashed)
 - Main menu, plus courses categorised by year and type (Theory, Lab, Project) with filters, sorting and search
 - Reviews tied to a course, professor and semester, with four 1 to 5 ratings and a comment; edit or delete your own; drafts saved in the browser
+- **Admin approval before publishing:** every new or edited review starts as "awaiting approval" and is invisible to other users until an admin approves it. Rejected reviews carry the admin's note and the student can edit and resubmit
 - Course pages with average ratings and a trend chart across semesters
-- Report a review; separate **admin login** (`/#/admin-login`, link in the page footer) with a console to moderate reports, add, edit and delete courses and professors (one at a time or in bulk), suspend students, change the admin password and remove placeholder data
+- Report a review; separate **admin login** (`/#/admin-login`, link in the page footer) with a console to approve or reject reviews, moderate reports, add, edit and delete courses and professors (one at a time or in bulk), suspend students, change the admin password and remove placeholder data
 - Security: hashed passwords, signed HTTP-only session cookies, email-domain check, database-backed rate limiting, input validation, parameterised SQL, HTML escaping
 
 ## Run it on your computer
@@ -80,12 +81,15 @@ The app refuses to run in production without `DATABASE_URL`, `SESSION_SECRET` an
 1. Main menu: search `circuit`, browse by year and type, open a course (ratings, trend chart).
 2. Try registering with a non-ITU email (rejected), then with an ITU email and use the verify link.
 3. Log in, write a review, then edit it.
-4. In a second browser window, register a second student and report that review.
-5. Open the footer's Admin link, sign in, go to Reports, hide the review and show it disappear from the course page. Then show the Courses tab (add or edit a course).
-6. Show the GitHub repository, the tests passing (`npm test`), and `docs/DESIGN.md`.
+4. Show that the review is "awaiting approval" in My reviews and is not on the public course page yet.
+5. Open the footer's Admin link and sign in. In **Approvals**, reject the review with a note, show the student seeing the note, resubmit, then approve it and show it appear on the course page.
+6. In a second browser window, register a second student, report the review, and in **Reports** hide it. Then show the Courses tab (add or edit a course).
+7. Show the GitHub repository, the tests passing (`npm test`), and `docs/DESIGN.md`.
 
 ## Known limits (honest scope)
 
 - Suspending a student does not hide their existing reviews; use Hide or Remove for those.
+- Every edit to a review sends it back for approval, even a small typo fix. That keeps approved text from being swapped afterwards.
+- Students are not emailed about approval decisions. They see the status in My reviews.
 - Sample courses, professors and reviews are placeholders until you replace them from the admin console.
 - Rate limiting uses a database table, so each limited request adds one small database write.

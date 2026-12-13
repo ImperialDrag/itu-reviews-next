@@ -55,7 +55,8 @@ erDiagram
              int clarity
              int lab_support
              text comment
-             string status "visible, hidden, removed" }
+             string status "pending, visible, rejected, hidden, removed"
+             text moderator_note }
     REPORT { int id PK
              int review_id FK
              int reporter_id FK
@@ -73,13 +74,31 @@ flowchart TB
     V((Visitor)) --> UC2[UC2 Search and read reviews]
     V --> UC1[UC1 Register and verify email]
     S((Verified student)) --> UC2
-    S --> UC3[UC3 Write, edit, delete a review]
+    S --> UC3[UC3 Write, edit, delete a review (waits for approval)]
     S --> UC4[UC4 Report a review]
     A((Admin)) --> UC2
-    A --> UC5[UC5 Moderate reports and suspend accounts]
+    A --> UC5[UC5 Approve reviews, moderate reports, suspend accounts]
 ```
 
-## 4. Registration and verification
+## 4. Review lifecycle (admin approval)
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: student submits
+    pending --> visible: admin approves
+    pending --> rejected: admin rejects (with note)
+    rejected --> pending: student edits and resubmits
+    visible --> pending: student edits
+    visible --> hidden: admin hides after a report
+    visible --> removed: admin removes after a report
+    hidden --> visible: admin restores
+    removed --> visible: admin restores
+    visible --> [*]: student deletes
+```
+
+Only reviews in the `visible` state appear on course pages, in averages, in trends and in the totals. The author always sees their own review and its status in **My reviews**, and sees the moderator's note if it was rejected.
+
+## 5. Registration and verification
 
 ```mermaid
 sequenceDiagram
@@ -99,7 +118,7 @@ sequenceDiagram
     B-->>U: session cookie
 ```
 
-## 5. API reference
+## 6. API reference
 
 Access: **P** public, **S** verified student (student session), **A** admin (separate admin session from `/api/admin/login`; students cannot obtain it and admins cannot use the student login).
 
@@ -121,6 +140,7 @@ Access: **P** public, **S** verified student (student session), **A** admin (sep
 | PUT | `/api/reviews/<id>` | S | Edit own review |
 | DELETE | `/api/reviews/<id>` | S | Delete own review |
 | POST | `/api/reviews/<id>/report` | S | Report a review |
+| GET | `/api/admin/pending` | A | Reviews waiting for approval, oldest first (includes author, admin only) |
 | GET | `/api/admin/reports?status=` | A | List open or resolved reports (includes author, admin only) |
 | POST | `/api/admin/reports/<id>/resolve` | A | Dismiss, hide or remove |
 | POST | `/api/admin/users/<id>/suspend` | A | Suspend or unsuspend a student |
@@ -134,12 +154,12 @@ Access: **P** public, **S** verified student (student session), **A** admin (sep
 | POST / PUT / DELETE | `/api/admin/professors[/<id>]` | A | Add, rename, delete a professor |
 | POST | `/api/admin/professors/bulk` | A | Add several professors from pasted names |
 | GET | `/api/admin/users` | A | Student accounts with review counts |
-| POST | `/api/admin/reviews/<id>/status` | A | Restore, hide or remove a review |
+| POST | `/api/admin/reviews/<id>/status` | A | Approve (`visible`), `rejected` (with optional note), `hidden` or `removed` |
 | POST | `/api/admin/clear-sample` | A | Delete all placeholder data |
 
 Errors are JSON: `{"error": "message"}` with a suitable status code (400 invalid input, 401 not logged in, 403 not allowed, 404 not found, 409 duplicate, 429 too many requests).
 
-## 6. Security measures
+## 7. Security measures
 
 | Requirement | How it is met |
 |---|---|
@@ -151,5 +171,6 @@ Errors are JSON: `{"error": "message"}` with a suitable status code (400 invalid
 | Input validation | Ratings 1 to 5, comment 10 to 1500 characters, valid semester, professor must teach the course; database `CHECK` constraints as a second layer |
 | SQL injection | Every query uses parameters (`$1`, `$2`), never string-built SQL |
 | XSS | All user text is HTML-escaped before display |
-| Anonymity | Public responses never include user id or email; only admin report endpoints do |
+| Anonymity | Public responses never include user id or email; only admin endpoints (approvals and reports) do |
+| Pre-moderation | New and edited reviews are stored as `pending` and filtered out of every public query; the moderator's note is returned to the review's author only |
 | Secrets | `SESSION_SECRET`, `ADMIN_PASSWORD` and `DATABASE_URL` come from environment variables; the app refuses to start in production without them |

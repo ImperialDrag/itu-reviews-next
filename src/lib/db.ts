@@ -45,6 +45,7 @@ const SCHEMA = [
     comment text not null, status text not null default 'visible', is_sample boolean not null default false,
     created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
     unique (user_id, course_id, professor_id, semester))`,
+  `alter table reviews add column if not exists moderator_note text`,
   `create index if not exists reviews_course_idx on reviews(course_id)`,
   `create index if not exists reviews_professor_idx on reviews(professor_id)`,
   `create table if not exists reports (
